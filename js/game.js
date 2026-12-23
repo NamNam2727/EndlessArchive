@@ -582,9 +582,41 @@ function collide(e) {
     var nx = clamp(e.x, tx * TILE, tx * TILE + TILE), ny = clamp(e.y, ty * TILE, ty * TILE + TILE);
     var dx = e.x - nx, dy = e.y - ny, d2 = dx * dx + dy * dy;
     if (d2 < e.r * e.r) {
-      if (d2 < 0.001) { e.y = ty * TILE - e.r; continue; }
+      if (d2 < 0.001) {
+        // 中心が壁タイル内部に入った場合: 一番近い辺の外へ押し出す。
+        // (以前は常に上へ押し出していたため、厚い壁の中で上へ
+        //  ラチェットし続けて画面外へ飛んでいくバグがあった)
+        var dl = e.x - tx * TILE, dr = (tx + 1) * TILE - e.x;
+        var dtp = e.y - ty * TILE, db = (ty + 1) * TILE - e.y;
+        var m = Math.min(dl, dr, dtp, db);
+        if (m === dl) e.x = tx * TILE - e.r;
+        else if (m === dr) e.x = (tx + 1) * TILE + e.r;
+        else if (m === dtp) e.y = ty * TILE - e.r;
+        else e.y = (ty + 1) * TILE + e.r;
+        continue;
+      }
       var d = Math.sqrt(d2);
       e.x = nx + dx / d * e.r; e.y = ny + dy / d * e.r;
+    }
+  }
+  // マップ外へは絶対に出さない
+  e.x = clamp(e.x, e.r, G.map.w * TILE - e.r);
+  e.y = clamp(e.y, e.r, G.map.h * TILE - e.r);
+}
+function rescueIfStuck(p) {
+  // 万一壁の中に取り残されたら、一番近い床タイルへ戻す保険
+  if (tileAt(p.x, p.y) === 0) return;
+  var ctx0 = Math.floor(p.x / TILE), cty0 = Math.floor(p.y / TILE);
+  for (var rad = 1; rad < Math.max(G.map.w, G.map.h); rad++) {
+    for (var ty = cty0 - rad; ty <= cty0 + rad; ty++) {
+      for (var tx = ctx0 - rad; tx <= ctx0 + rad; tx++) {
+        if (tx < 0 || ty < 0 || tx >= G.map.w || ty >= G.map.h) continue;
+        if (G.map.grid[ty][tx] === 0) {
+          p.x = tx * TILE + TILE / 2; p.y = ty * TILE + TILE / 2;
+          p.dashTime = 0;
+          return;
+        }
+      }
     }
   }
 }
@@ -840,16 +872,23 @@ function update(dt) {
     if (len > 14) { mx = dx / len; my = dy / len; p.dir = Math.atan2(dy, dx); }
   }
   p.moving = !!(mx || my) || p.dashTime > 0;
+  var mvx = 0, mvy = 0;
   if (p.dashTime > 0) {
     p.dashTime -= dt;
-    p.x += Math.cos(p.dashDir) * 720 * dt;
-    p.y += Math.sin(p.dashDir) * 720 * dt;
+    mvx = Math.cos(p.dashDir) * 720 * dt;
+    mvy = Math.sin(p.dashDir) * 720 * dt;
     burst(p.x, p.y, 2, p.cls.accent, 60, 0.35, 3.4);
   } else {
     var sp = st.speed * (G.biome.hazard === 'frost' && tileAt(p.x, p.y) === 0 ? 0.96 : 1);
-    p.x += mx * sp * dt; p.y += my * sp * dt;
+    mvx = mx * sp * dt; mvy = my * sp * dt;
   }
-  collide(p);
+  // 高速移動でも壁をすり抜けないよう小刻みに動かして判定する
+  var steps = Math.max(1, Math.ceil(Math.hypot(mvx, mvy) / 12));
+  for (var si = 0; si < steps; si++) {
+    p.x += mvx / steps; p.y += mvy / steps;
+    collide(p);
+  }
+  rescueIfStuck(p);
   // face nearest enemy when not moving
   var near = nearestEnemy(p.x, p.y, 420);
   if (!input.active && near) p.dir = Math.atan2(near.y - p.y, near.x - p.x);
@@ -2004,5 +2043,5 @@ window.startGame = function () {
 /* テスト用フック（画面には出ない） */
 window.__EA_TEST = { G: G, startRun: startRun, genFloor: genFloor, score: score,
                      damageEnemy: damageEnemy, hurtPlayer: hurtPlayer, useSkill: useSkill,
-                     useUltimate: useUltimate, endRun: endRun, update: update, render: render, gainXp: gainXp, addRelic: addRelic, };
+                     useUltimate: useUltimate, endRun: endRun, update: update, render: render, gainXp: gainXp, addRelic: addRelic, collide: collide, tileAt: tileAt, dash: doDash, };
 })();
