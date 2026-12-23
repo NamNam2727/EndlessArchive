@@ -40,6 +40,81 @@ var meta = loadMeta();
 function saveMeta() { try { localStorage.setItem(META_KEY, JSON.stringify(meta)); } catch (e) {} }
 function loadRunSave() { try { return JSON.parse(localStorage.getItem(RUN_KEY) || 'null'); } catch (e) { return null; } }
 function clearRunSave() { try { localStorage.removeItem(RUN_KEY); } catch (e) {} }
+/* GRAVITYのブラウザはアプリを閉じるとlocalStorageが消えるため、
+   長期保存は「引き継ぎコード」でプレイヤー自身に保管してもらう方式にする。 */
+function currentRunSnapshot() {
+  if (!G.player || G.state === 'result') return loadRunSave();
+  var p = G.player;
+  return { seedStr: G.seedStr, floor: G.floor, classId: p.cls.id, hp: p.hp,
+    kills: G.kills, bossesKilled: G.bossesKilled, ink: G.ink, pagesRun: G.pagesRun,
+    relics: G.relics, level: G.level, xp: G.xp, xpNext: G.xpNext, runTime: G.runTime,
+    blessingId: G.blessing ? G.blessing.id : null };
+}
+function encodeSave(includeRun) {
+  function idxList(obj, arr) {
+    var out = [];
+    arr.forEach(function (item, i) { if (obj[item.id]) out.push(i); });
+    return out;
+  }
+  var data = {
+    v: 1, pages: meta.pages, up: meta.upgrades, ach: idxList(meta.achievements, D.achievements),
+    sr: idxList(meta.seenRelics, D.relics),
+    se: idxList(meta.seenEnemies, D.enemies.concat(D.bosses)),
+    st: meta.stats, lc: meta.lastClass, bs: meta.bestScore,
+    run: includeRun ? currentRunSnapshot() : null
+  };
+  var json = JSON.stringify(data);
+  var b64 = btoa(unescape(encodeURIComponent(json))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return 'EA1.' + b64 + '.' + hashStr(json).toString(36);
+}
+function decodeSave(code) {
+  code = String(code || '').trim();
+  var parts = code.split('.');
+  if (parts.length !== 3 || parts[0] !== 'EA1') return null;
+  var b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+  while (b64.length % 4) b64 += '=';
+  var json;
+  try { json = decodeURIComponent(escape(atob(b64))); } catch (e) { return null; }
+  if (hashStr(json).toString(36) !== parts[2]) return null;
+  try { return JSON.parse(json); } catch (e) { return null; }
+}
+function applySaveCode(code) {
+  var data = decodeSave(code);
+  if (!data || data.v !== 1) return false;
+  function idxObj(list, arr) {
+    var out = {};
+    (list || []).forEach(function (i) { if (arr[i]) out[arr[i].id] = 1; });
+    return out;
+  }
+  meta = {
+    pages: Math.max(0, Math.floor(data.pages || 0)),
+    upgrades: (data.up && typeof data.up === 'object') ? data.up : {},
+    achievements: idxObj(data.ach, D.achievements),
+    seenRelics: idxObj(data.sr, D.relics),
+    seenEnemies: idxObj(data.se, D.enemies.concat(D.bosses)),
+    stats: Object.assign({ runs: 0, deaths: 0, kills: 0, bosses: 0, bestFloor: 0, totalInk: 0 }, data.st || {}),
+    lastClass: data.lc || null, bestScore: data.bs || 0
+  };
+  saveMeta();
+  if (data.run && data.run.seedStr && data.run.floor) {
+    try { localStorage.setItem(RUN_KEY, JSON.stringify(data.run)); } catch (e) {}
+  } else clearRunSave();
+  return true;
+}
+function copyText(text, done) {
+  function fallback() {
+    var ta = document.createElement('textarea');
+    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.focus(); ta.select();
+    var ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) {}
+    document.body.removeChild(ta);
+    done(ok);
+  }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(function () { done(true); }, fallback);
+  } else fallback();
+}
 
 /* ---------- images ---------- */
 var IMG = {};
@@ -137,8 +212,15 @@ var G = {
   kills: 0, ink: 0, pagesRun: 0, relics: {}, level: 1, xp: 0, xpNext: 12,
   levelQueue: 0, buffAtk: 1, scoreSent: false, newAchievements: [],
   timeStop: 0, runTime: 0, daily: false, interactCd: 0, hazardTimer: 4,
-  titleParticles: []
+  titleParticles: [], blessing: null
 };
+var BLESSINGS = [
+  { id:'blade', icon:'⚔️', name:'焔の祝福', desc:'攻撃力+12%', mods:{dmg:0.12} },
+  { id:'life', icon:'❤️', name:'命の祝福', desc:'最大HP+35・回復量アップ', mods:{hp:35, regen:0.25} },
+  { id:'greed', icon:'🖋️', name:'欲の祝福', desc:'インク+25%・運+3', mods:{inkGain:0.25, luck:3} },
+  { id:'wind', icon:'💨', name:'風の祝福', desc:'移動+10%・ダッシュ短縮', mods:{speed:0.10, dashCd:-0.3} }
+];
+function blessingById(id){ for(var i=0;i<BLESSINGS.length;i++) if(BLESSINGS[i].id===id) return BLESSINGS[i]; return null; }
 function biomeForFloor(f) { return D.biomes[Math.floor((f - 1) / 5) % D.biomes.length]; }
 function floorRng(f) { return mulberry32(hashStr(G.seedStr + ':' + f)); }
 
@@ -150,6 +232,7 @@ function aggregateMods() {
     Object.keys(m).forEach(function (k) { mods[k] = (mods[k] || 0) + m[k] * stacks; });
   }
   D.meta.forEach(function (m) { add(m.mods, meta.upgrades[m.id] || 0); });
+  if (G.blessing) add(G.blessing.mods, 1);
   Object.keys(G.relics).forEach(function (id) {
     var r = relicById(id); if (r) add(r.mods, G.relics[id]);
   });
@@ -212,10 +295,12 @@ function renderTitle() {
     '<button class="ea-btn small" id="ea-codex-btn">📚 図鑑</button>' +
     '<button class="ea-btn small" id="ea-help-btn">❓ 遊び方</button></div>' +
     '<div class="ea-row"><button class="ea-btn small" id="ea-sound-btn">' + (AU.isMuted() ? '🔇 音 OFF' : '🔊 音 ON') + '</button>' +
-    '<button class="ea-btn small" id="ea-seed-btn">🎲 シード指定</button></div>' +
+    '<button class="ea-btn small" id="ea-seed-btn">🎲 シード指定</button>' +
+    '<button class="ea-btn small" id="ea-code-btn">🔑 引き継ぎ</button></div>' +
     '</div>' +
     '<div class="ea-foot">最高到達 地下' + (meta.stats.bestFloor || 0) + '階 ／ ベストスコア ' + fmt(meta.bestScore) +
-    '<br>所持ページ 📄 ' + fmt(meta.pages) + '　討伐 ' + fmt(meta.stats.kills) + '体</div>';
+    '<br>所持ページ 📄 ' + fmt(meta.pages) + '　討伐 ' + fmt(meta.stats.kills) + '体' +
+    '<br>⚠️ アプリを閉じると記録が消えます。「引き継ぎ」コードを保管してください</div>';
   showScreen('title');
   function on(id, fn) { var b = s.querySelector(id); if (b) b.addEventListener('click', function () { AU.init(); sfx('click'); fn(); }); }
   on('#ea-start', function () { renderClassSelect(''); });
@@ -226,6 +311,7 @@ function renderTitle() {
   on('#ea-help-btn', renderHelp);
   on('#ea-sound-btn', function () { AU.setMuted(!AU.isMuted()); renderTitle(); });
   on('#ea-seed-btn', renderSeedInput);
+  on('#ea-code-btn', renderSaveCode);
   AU.stopBgm();
 }
 function renderSeedInput() {
@@ -240,6 +326,35 @@ function renderSeedInput() {
   s.querySelector('#ea-seed-go').addEventListener('click', function () {
     var v = s.querySelector('#ea-seed-input').value.trim();
     renderClassSelect(v ? v.toUpperCase() : '');
+  });
+}
+function renderSaveCode() {
+  G.state = 'help';
+  var s = screens.help;
+  var code = encodeSave(true);
+  var run = loadRunSave();
+  s.innerHTML = '<div class="ea-panel"><h2>🔑 引き継ぎコード</h2>' +
+    '<p class="ea-lead">アプリを閉じると記録が消えてしまうため、<br>このコードをメモやチャットに保管してください。<br>' +
+    '次に開いた時、下に貼り付けると復元できます。' +
+    (run ? '<br>（地下' + run.floor + '階の途中経過も含まれます）' : '') + '</p>' +
+    '<textarea class="ea-code-box" id="ea-code-out" readonly>' + esc(code) + '</textarea>' +
+    '<div style="height:10px"></div><button class="ea-btn primary" id="ea-code-copy">📋 コードをコピー</button>' +
+    '<div style="height:16px"></div>' +
+    '<textarea class="ea-code-box" id="ea-code-in" placeholder="保管したコードをここに貼り付け"></textarea>' +
+    '<div style="height:10px"></div><button class="ea-btn" id="ea-code-apply">📥 コードから復元する</button>' +
+    '<div style="height:10px"></div><button class="ea-btn" id="ea-back">戻る</button></div>';
+  showScreen('help');
+  s.querySelector('#ea-back').addEventListener('click', renderTitle);
+  s.querySelector('#ea-code-copy').addEventListener('click', function () {
+    copyText(code, function (ok) {
+      toast(ok ? '📋 コピーしました。安全な場所に保管してください' : 'コピーできませんでした。コードを長押しで選択してください', 3200);
+      sfx(ok ? 'relic' : 'click');
+    });
+  });
+  s.querySelector('#ea-code-apply').addEventListener('click', function () {
+    var v = s.querySelector('#ea-code-in').value;
+    if (applySaveCode(v)) { sfx('relic'); toast('📥 復元しました', 2400); renderTitle(); }
+    else { sfx('click'); toast('コードが正しくありません。コピーの欠けがないか確認してください', 3200); }
   });
 }
 var pendingSeed = '';
@@ -257,9 +372,14 @@ function renderClassSelect(seedStr) {
       '<div class="ea-card-desc">' + esc(c.desc) + '<br><br>❤️ ' + c.hp + '　⚔️ ' + c.damage +
       '<br>✨ ' + esc(c.skill.name) + '<br>🌿 ' + esc(c.passive.name) + '：' + esc(c.passive.desc) + '</div></div>';
   }).join('');
-  s.innerHTML = '<div class="ea-panel"><h2>司書を選ぶ</h2>' +
+  s.innerHTML = '<div class="ea-panel compact"><h2>司書を選ぶ</h2>' +
     '<p class="ea-lead">' + (pendingSeed ? 'シード「' + esc(pendingSeed) + '」の回廊へ' : '誰としてアーカイブに潜りますか？') + '</p>' +
-    '<div class="ea-cards">' + cards + '</div><div style="height:14px"></div>' +
+    '<div class="ea-cards">' + cards + '</div>' +
+    '<p class="ea-lead" style="margin:14px 0 8px">✨ 開始時の祝福を1つ選ぶ（この探索のみ）</p>' +
+    '<div class="ea-row" id="ea-blessings">' + BLESSINGS.map(function (b) {
+      return '<button class="ea-btn small ea-blessing" data-blessing="' + b.id + '">' + b.icon + ' ' + b.name +
+        '<br><span style="font-size:11px;color:#c9d1f2">' + b.desc + '</span></button>';
+    }).join('') + '</div><div style="height:14px"></div>' +
     '<button class="ea-btn primary" id="ea-go">🗝️ 潜入する</button>' +
     '<div style="height:10px"></div><button class="ea-btn" id="ea-back">戻る</button></div>';
   showScreen('class');
@@ -269,10 +389,22 @@ function renderClassSelect(seedStr) {
       s.querySelectorAll('.ea-card').forEach(function (c2) { c2.classList.toggle('sel', c2 === card); });
     });
   });
+  var blessingId = BLESSINGS[0].id;
+  function markBlessing() {
+    s.querySelectorAll('.ea-blessing').forEach(function (b) {
+      var on = b.getAttribute('data-blessing') === blessingId;
+      b.style.borderColor = on ? '#ffe2a0' : '';
+      b.style.boxShadow = on ? '0 0 0 1px #ffe2a0,0 0 20px rgba(232,196,118,.45)' : '';
+    });
+  }
+  s.querySelectorAll('.ea-blessing').forEach(function (b) {
+    b.addEventListener('click', function () { blessingId = b.getAttribute('data-blessing'); sfx('select'); markBlessing(); });
+  });
+  markBlessing();
   s.querySelector('#ea-back').addEventListener('click', renderTitle);
   s.querySelector('#ea-go').addEventListener('click', function () {
     meta.lastClass = selId; saveMeta();
-    startRun(selId, pendingSeed);
+    startRun(selId, pendingSeed, blessingId);
   });
 }
 function renderMeta() {
@@ -289,7 +421,7 @@ function renderMeta() {
       (maxed || meta.pages < cost ? 'disabled' : '') + '>' + (maxed ? 'MAX' : '📄 ' + cost) + '</button></div></div>';
   }).join('');
   s.innerHTML = '<div class="ea-panel"><h2>🏛️ 書庫の強化</h2>' +
-    '<p class="ea-lead">潜るたびに集まるページで、司書そのものを永続強化できます。<br>所持ページ 📄 <b style="color:#f7e3ac">' + fmt(meta.pages) + '</b></p>' +
+    '<p class="ea-lead">潜るたびに集まるページで司書を強化できます。<br>アプリを閉じると消えるので、🔑引き継ぎコードで保管を。<br>所持ページ 📄 <b style="color:#f7e3ac">' + fmt(meta.pages) + '</b></p>' +
     '<div class="ea-scroll">' + items + '</div><div style="height:12px"></div>' +
     '<button class="ea-btn" id="ea-back">戻る</button></div>';
   showScreen('meta');
@@ -363,7 +495,7 @@ function renderHelp() {
     '<b>操作（指1本）</b><br>👆 スライド：移動（攻撃は自動）<br>👆 タップ：スキル発動<br>💨 フリック：ダッシュ（無敵）<br>🌟 ダブルタップ：奥義（ゲージMAX時）<br><br>' +
     '<b>探索</b><br>階段🌀で次の階層へ。5階ごとに守護者（ボス）が待ち受けます。宝箱・商人・祭壇・泉・謎のイベント部屋を探しましょう。地図は左上に表示されます。<br><br>' +
     '<b>成長</b><br>魔物を倒して結晶を集めるとレベルアップし、レリックを1つ選べます。同じ系統（炎・氷・雷・虚無など）を重ねるとシナジーが強くなります。インク🖋️は商人との取引、ページ📄は永続強化に使います。<br><br>' +
-    '<b>終わり</b><br>倒れるか、一時停止から「帰還する」を選ぶと終了。集めたページと図鑑は残ります。途中で閉じても、階層の最初から再開できます。' +
+    '<b>終わりと引き継ぎ</b><br>倒れるか、一時停止から「帰還する」を選ぶと終了。アプリを閉じると記録が消えてしまうため、リザルト画面やタイトルの「🔑引き継ぎ」でコードをコピーして保管し、次に開いた時に貼り付けて復元してください。途中経過もコードに含まれます。' +
     '</div></div><div style="height:12px"></div><button class="ea-btn" id="ea-back">戻る</button></div>';
   showScreen('help');
   s.querySelector('#ea-back').addEventListener('click', renderTitle);
@@ -376,10 +508,18 @@ function renderPause() {
     '<p class="ea-lead">地下' + G.floor + '階 ／ ' + esc(G.biome.name) + '<br>シード「' + esc(G.seedStr) + '」</p>' +
     '<button class="ea-btn primary" id="ea-resume">📖 探索に戻る</button><div style="height:10px"></div>' +
     '<button class="ea-btn" id="ea-sound">' + (AU.isMuted() ? '🔇 音 OFF' : '🔊 音 ON') + '</button><div style="height:10px"></div>' +
+    '<button class="ea-btn" id="ea-copy-code">🔑 引き継ぎコードをコピー（途中経過入り）</button><div style="height:10px"></div>' +
     '<button class="ea-btn" id="ea-retire">🏠 帰還する（スコア確定）</button></div>';
   showScreen('pause');
   s.querySelector('#ea-resume').addEventListener('click', function () { sfx('click'); resumePlay(); });
   s.querySelector('#ea-sound').addEventListener('click', function () { AU.setMuted(!AU.isMuted()); G.state = 'playing'; renderPause(); });
+  s.querySelector('#ea-copy-code').addEventListener('click', function () {
+    saveRun();
+    copyText(encodeSave(true), function (ok) {
+      toast(ok ? '📋 コピーしました。安全な場所に保管してください' : 'コピーできませんでした。タイトルの「引き継ぎ」から長押しで選択してください', 3400);
+      sfx(ok ? 'relic' : 'click');
+    });
+  });
   s.querySelector('#ea-retire').addEventListener('click', function () { sfx('click'); endRun(false, true); });
 }
 function resumePlay() { G.state = 'playing'; showScreen(null); }
@@ -406,7 +546,8 @@ function renderBag() {
 }
 
 /* ---------- run lifecycle ---------- */
-function startRun(classId, seedStr) {
+function startRun(classId, seedStr, blessingId) {
+  G.blessing = blessingById(blessingId);
   var cls = classById(classId);
   G.seedStr = seedStr || ('ARCHIVE-' + Math.floor(Math.random() * 899999 + 100000));
   G.daily = G.seedStr.indexOf('DAILY-') === 0;
@@ -431,14 +572,7 @@ function newPlayer(cls) {
            reviveLeft: 0, hurtCd: 0 };
 }
 function saveRun() {
-  var p = G.player;
-  try {
-    localStorage.setItem(RUN_KEY, JSON.stringify({
-      seedStr: G.seedStr, floor: G.floor, classId: p.cls.id, hp: p.hp,
-      kills: G.kills, bossesKilled: G.bossesKilled, ink: G.ink, pagesRun: G.pagesRun,
-      relics: G.relics, level: G.level, xp: G.xp, xpNext: G.xpNext, runTime: G.runTime
-    }));
-  } catch (e) {}
+  try { localStorage.setItem(RUN_KEY, JSON.stringify(currentRunSnapshot())); } catch (e) {}
 }
 function continueRun(run) {
   if (!run) { renderTitle(); return; }
@@ -448,6 +582,7 @@ function continueRun(run) {
   G.level = run.level || 1; G.xp = run.xp || 0; G.xpNext = run.xpNext || 12;
   G.levelQueue = 0; G.buffAtk = 1; G.scoreSent = false; G.newAchievements = [];
   G.runTime = run.runTime || 0;
+  G.blessing = blessingById(run.blessingId);
   G.player = newPlayer(classById(run.classId));
   refreshPlayerStats(false);
   G.player.hp = clamp(run.hp || G.player.stats.maxHp, 1, G.player.stats.maxHp);
@@ -1613,7 +1748,7 @@ function endRun(died, retired) {
       }).join('<br>') + '</div>' : '';
   var s = screens.result;
   s.innerHTML = '<div class="ea-panel"><h2>' + (died ? '📕 物語は途絶えた' : '📗 帰還した') + '</h2>' +
-    '<p class="ea-lead">' + (died ? 'しかし、集めたページは書庫に残る。' : '無事に書庫へ戻ってきた。') + '</p>' +
+    '<p class="ea-lead">' + (died ? 'しかし、集めたページは引き継ぎコードに残る。' : '無事に書庫へ戻ってきた。') + '</p>' +
     '<div class="ea-result-score">' + fmt(sc) + '</div>' +
     '<div class="ea-seed">SCORE</div><div style="height:10px"></div>' +
     '<div class="ea-scroll"><div class="ea-result-rows">' +
@@ -1625,7 +1760,11 @@ function endRun(died, retired) {
     '探索時間 <b>' + mins + '分' + secs + '秒</b><br>' +
     '持ち帰ったページ <b>📄 ' + fmt(pagesEarned) + '</b><br>' +
     'シード <b>' + esc(G.seedStr) + '</b></div>' + achHtml + '</div>' +
-    '<div style="height:14px"></div>' +
+    '<div style="height:12px"></div>' +
+    '<p class="ea-lead" style="margin:0 0 8px">🔑 アプリを閉じる前に、引き継ぎコードを保管してください</p>' +
+    '<textarea class="ea-code-box" id="ea-result-code" readonly>' + esc(encodeSave(false)) + '</textarea>' +
+    '<div style="height:8px"></div><button class="ea-btn" id="ea-result-copy">📋 コードをコピー</button>' +
+    '<div style="height:12px"></div>' +
     '<button class="ea-btn primary" id="ea-finish">おしまい</button>' +
     '<div style="height:10px"></div>' +
     '<button class="ea-btn" id="ea-again">もう一度潜る</button></div>';
@@ -1636,6 +1775,12 @@ function endRun(died, retired) {
     G.scoreSent = true;
     try { window.parent.postMessage({ type: 'gameOver', score: sc }, '*'); } catch (e) {}
   }
+  s.querySelector('#ea-result-copy').addEventListener('click', function () {
+    copyText(encodeSave(false), function (ok) {
+      toast(ok ? '📋 コピーしました。安全な場所に保管してください' : 'コピーできませんでした。コードを長押しで選択してください', 3400);
+      sfx(ok ? 'relic' : 'click');
+    });
+  });
   s.querySelector('#ea-finish').addEventListener('click', function () {
     sendScoreOnce(); sfx('click'); renderTitle();
   });
@@ -2090,5 +2235,5 @@ window.startGame = function () {
 /* テスト用フック（画面には出ない） */
 window.__EA_TEST = { G: G, startRun: startRun, genFloor: genFloor, score: score,
                      damageEnemy: damageEnemy, hurtPlayer: hurtPlayer, useSkill: useSkill,
-                     useUltimate: useUltimate, endRun: endRun, update: update, render: render, gainXp: gainXp, addRelic: addRelic, meta: function () { return meta; } };
+                     useUltimate: useUltimate, endRun: endRun, update: update, render: render, gainXp: gainXp, addRelic: addRelic, encodeSave: encodeSave, decodeSave: decodeSave, applySaveCode: applySaveCode, meta: function () { return meta; } };
 })();
