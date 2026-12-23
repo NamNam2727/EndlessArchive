@@ -165,9 +165,9 @@ function classById(id) { for (var i = 0; i < D.classes.length; i++) if (D.classe
 function computeStats(cls) {
   var m = aggregateMods();
   return {
-    maxHp: Math.round(cls.hp + (m.hp || 0) + (G.level - 1) * 5),
+    maxHp: Math.round(cls.hp + (m.hp || 0) + (G.level - 1) * 3),
     speed: cls.speed * (1 + (m.speed || 0)),
-    damage: cls.damage * (1 + (m.dmg || 0)) * (1 + (G.level - 1) * 0.045) * G.buffAtk,
+    damage: cls.damage * (1 + (m.dmg || 0)) * (1 + (G.level - 1) * 0.025) * G.buffAtk,
     rate: cls.attackRate * (1 + (m.rate || 0)),
     range: cls.range * (1 + (m.area || 0)),
     armor: m.armor || 0, crit: 0.05 + (m.crit || 0), critDmg: 1.8 + (m.critDmg || 0),
@@ -518,11 +518,11 @@ function shuffle(arr, rng) {
   return arr;
 }
 function enemyScale(floor) {
-  return { hp: Math.pow(1.135, floor - 1), dmg: Math.pow(1.09, floor - 1), xp: 1 + (floor - 1) * 0.14 };
+  return { hp: Math.pow(1.17, floor - 1), dmg: Math.pow(1.13, floor - 1), xp: 1 + (floor - 1) * 0.07 };
 }
 function spawnEnemies(rng, isBoss) {
   if (isBoss) return;
-  var count = Math.min(26 + G.floor * 4, 78);
+  var count = Math.min(24 + G.floor * 3, 62);
   var scale = enemyScale(G.floor);
   // stronger variants unlock deeper: sort by hp, window slides with floor
   var pool = D.enemies.slice().sort(function (a, b) { return a.hp - b.hp; });
@@ -536,16 +536,17 @@ function spawnEnemies(rng, isBoss) {
     var x = (room.x + 0.7 + rng() * (room.w - 1.4)) * TILE;
     var y = (room.y + 0.7 + rng() * (room.h - 1.4)) * TILE;
     if (dist2(x, y, G.player.x, G.player.y) < 260 * 260) continue;
-    var elite = rng() < 0.04 + G.floor * 0.004;
+    var elite = rng() < 0.05 + G.floor * 0.005;
     G.enemies.push(makeEnemy(def, x, y, scale, elite, rng));
   }
 }
 function makeEnemy(def, x, y, scale, elite, rng) {
   return {
     def: def, x: x, y: y, vx: 0, vy: 0, r: def.radius * (elite ? 1.35 : 1),
-    hp: def.hp * scale.hp * (elite ? 6 : 1), maxHp: def.hp * scale.hp * (elite ? 6 : 1),
-    dmg: def.dmg * scale.dmg * (elite ? 1.6 : 1), speed: def.speed * (0.9 + rng() * 0.25),
-    xp: def.xp * scale.xp * (elite ? 8 : 1), ink: def.ink * (elite ? 10 : 1),
+    hp: def.hp * 1.5 * scale.hp * (elite ? 7 : 1), maxHp: def.hp * 1.5 * scale.hp * (elite ? 7 : 1),
+    dmg: def.dmg * 1.25 * scale.dmg * (elite ? 1.8 : 1),
+    speed: def.speed * (0.9 + rng() * 0.25) * (1 + Math.min(0.35, (G.floor - 1) * 0.012)),
+    xp: def.xp * scale.xp * (elite ? 6 : 1), ink: def.ink * (elite ? 5 : 1),
     elite: !!elite, dir: rng() * Math.PI * 2, t: rng() * 10, flash: 0,
     atkCd: 0.5 + rng(), state: 0, stateT: 0, burn: 0, burnDps: 0, slow: 0,
     touchCd: 0, seed: rng() * 1000, dead: false, boss: false, knockX: 0, knockY: 0
@@ -555,14 +556,14 @@ function spawnBoss(rng) {
   var idx = (Math.floor(G.floor / 5) - 1) % D.bosses.length;
   var cycle = Math.floor((G.floor / 5 - 1) / D.bosses.length);
   var def = D.bosses[idx];
-  var scale = { hp: Math.pow(1.55, G.floor / 5 - 1) * (1 + cycle * 0.8), dmg: Math.pow(1.22, G.floor / 5 - 1), xp: 1 };
+  var scale = { hp: 4.2 * Math.pow(1.9, G.floor / 5 - 1) * (1 + cycle * 0.9), dmg: Math.pow(1.38, G.floor / 5 - 1), xp: 1 };
   var room = G.rooms[0];
   var boss = makeEnemy(def, room.cx, room.cy - TILE * 4, scale, false, rng);
   boss.boss = true; boss.r = Math.max(def.radius, 44);
   boss.hp = boss.maxHp = def.hp * scale.hp;
   boss.dmg = def.dmg * scale.dmg;
-  boss.xp = 120 * scale.hp; boss.ink = 220 + G.floor * 20;
-  boss.pattern = def.pattern; boss.phase = 1; boss.patternCd = 2.5;
+  boss.xp = 90 * Math.pow(1.9, G.floor / 5 - 1); boss.ink = 160 + G.floor * 14;
+  boss.pattern = def.pattern; boss.phase = 1; boss.patternCd = 3.4; boss.invulnT = 3.0; // 登場演出中は無敵
   G.boss = boss; G.enemies.push(boss);
   hud.bossName.textContent = def.title + '　' + def.name;
   hud.bossbar.classList.remove('ea-hidden');
@@ -653,7 +654,7 @@ function floatText(x, y, str, color, size) {
 }
 function damageEnemy(e, amount, opts) {
   opts = opts || {};
-  if (e.dead) return;
+  if (e.dead || (e.invulnT > 0 && !opts.pierce)) return;
   var p = G.player, st = p.stats;
   var crit = !opts.noCrit && Math.random() < st.crit + (p.cls.weapon === 'bolt' ? 0.10 : 0);
   var dmg = amount * (crit ? st.critDmg : 1);
@@ -701,14 +702,14 @@ function checkKill(e) {
     G.pickups.push({ kind: 'gem', x: e.x + (Math.random() - 0.5) * 46, y: e.y + (Math.random() - 0.5) * 46,
                      vx: 0, vy: 0, value: e.xp / gems, t: Math.random() * 6 });
   }
-  if (!e.summoned && (Math.random() < 0.55 || e.elite || e.boss)) {
+  if (!e.summoned && (Math.random() < 0.32 || e.elite || e.boss)) {
     G.pickups.push({ kind: 'ink', x: e.x, y: e.y, vx: 0, vy: 0,
-                     value: Math.max(1, Math.round(e.ink * p.stats.inkGain * (0.7 + Math.random() * 0.7))), t: 0 });
+                     value: Math.max(1, Math.round(e.ink * 0.55 * p.stats.inkGain * (0.7 + Math.random() * 0.7))), t: 0 });
   }
   if (!e.summoned && (e.elite || e.boss || Math.random() < 0.012)) {
     G.pickups.push({ kind: 'page', x: e.x + 14, y: e.y, vx: 0, vy: 0, value: e.boss ? 8 : 2, t: 0 });
   }
-  if (!e.summoned && Math.random() < 0.035) {
+  if (!e.summoned && Math.random() < 0.02) {
     G.pickups.push({ kind: 'heart', x: e.x - 14, y: e.y, vx: 0, vy: 0, value: Math.round(p.stats.maxHp * 0.16), t: 0 });
   }
   if (e.def.behavior === 'splitter' && !e.boss && e.r > 15) {
@@ -743,7 +744,7 @@ function healPlayer(amount, silent) {
 function hurtPlayer(amount, source) {
   var p = G.player;
   if (G.state !== 'playing' || p.invuln > 0 || p.dashTime > 0 || p.hp <= 0) return;
-  var dmg = Math.max(1, amount - p.stats.armor);
+  var dmg = Math.max(1, amount * 100 / (100 + p.stats.armor * 4));
   if (p.shield > 0) {
     var absorbed = Math.min(p.shield, dmg);
     p.shield -= absorbed; dmg -= absorbed;
@@ -775,7 +776,7 @@ function gainXp(v) {
   G.xp += v * G.player.stats.xpGain;
   while (G.xp >= G.xpNext) {
     G.xp -= G.xpNext; G.level++;
-    G.xpNext = Math.round(16 + G.level * 11 + Math.pow(G.level, 1.7));
+    G.xpNext = Math.round(24 + G.level * 16 + Math.pow(G.level, 1.85));
     G.levelQueue++;
   }
   if (G.levelQueue > 0 && G.state === 'playing') openLevelUp();
@@ -1039,7 +1040,7 @@ function updateEnemies(dt) {
   for (var i = G.enemies.length - 1; i >= 0; i--) {
     var e = G.enemies[i];
     if (e.dead) { G.enemies.splice(i, 1); continue; }
-    e.t += dt; e.flash -= dt * 7; e.touchCd -= dt; e.atkCd -= dt;
+    e.t += dt; e.flash -= dt * 7; e.touchCd -= dt; e.atkCd -= dt; if (e.invulnT > 0) e.invulnT -= dt;
     if (e.burn > 0) {
       e.burn -= dt; e.hp -= e.burnDps * dt;
       if (Math.random() < dt * 9) burst(e.x, e.y - e.r * 0.5, 1, '#ff9a3d', 60, 0.4, 3.4);
@@ -1313,7 +1314,7 @@ function updatePickups(dt) {
     if (d2 < 34 * 34) {
       if (pk.kind === 'gem') { gainXp(pk.value); sfx('page', { vol: 0.3 }); }
       else if (pk.kind === 'ink') { G.ink += pk.value; floatText(p.x, p.y - 26, '🖋️+' + pk.value, '#ffe9b0', 14); sfx('coin', { vol: 0.45 }); }
-      else if (pk.kind === 'page') { var inkGain = pk.value * 4; G.ink += inkGain; floatText(p.x, p.y - 26, '🖋️+' + inkGain, '#aee9ff', 15); sfx('page', { vol: 0.6 }); }
+      else if (pk.kind === 'page') { var inkGain = pk.value * 2; G.ink += inkGain; floatText(p.x, p.y - 26, '🖋️+' + inkGain, '#aee9ff', 15); sfx('page', { vol: 0.6 }); }
       else if (pk.kind === 'heart') { healPlayer(pk.value); }
       G.pickups.splice(i, 1);
       updateHUD();
@@ -1352,13 +1353,13 @@ function updateProps(dt) {
           G.enemies.push(m);
         }
       } else {
-        G.ink += 48 + G.floor * 9;
+        G.ink += 30 + G.floor * 6;
         gainRelicChoice('宝箱のレリック');
       }
       G.interactCd = 0.8;
     } else if (prop.kind === 'fountain') {
       prop.used = true; prop.active = true;
-      healPlayer(p.stats.maxHp * 0.45);
+      healPlayer(p.stats.maxHp * 0.35);
       burst(prop.x, prop.y, 55, '#8ef7ff', 240, 0.9, 4);
       toast('⛲ 知識の泉で回復した', 2200);
       G.interactCd = 0.8;
@@ -1378,7 +1379,7 @@ function openShop(prop) {
   // 買えるのは並んでいる3点と回復2回まで。
   if (!prop.stock) {
     prop.stock = rollRelicChoices(3).map(function (r) {
-      return { relic: r, price: Math.round((34 + r.rarity * 30) * (1 + G.floor * 0.11)) };
+      return { relic: r, price: Math.round((55 + r.rarity * 45) * (1 + G.floor * 0.16)) };
     });
     prop.healLeft = 2;
   }
@@ -1397,16 +1398,16 @@ function openShop(prop) {
     s.innerHTML = '<div class="ea-panel"><h2>🦉 梟の商人</h2>' +
       '<p class="ea-lead">「深く潜るほど、良い品が入るのさ」<br>所持インク 🖋️ <b style="color:#ffe9b0">' + fmt(G.ink) + '</b></p>' +
       '<div class="ea-cards">' + items + '</div><div style="height:12px"></div>' +
-      '<div class="ea-row"><button class="ea-btn small" id="ea-heal" ' + (prop.healLeft > 0 ? '' : 'disabled') + '>❤️ 回復 🖋️' + Math.round(30 + G.floor * 5) + '（残り' + prop.healLeft + '回）</button>' +
+      '<div class="ea-row"><button class="ea-btn small" id="ea-heal" ' + (prop.healLeft > 0 ? '' : 'disabled') + '>❤️ 回復 🖋️' + Math.round(45 + G.floor * 8) + '（残り' + prop.healLeft + '回）</button>' +
       '<button class="ea-btn small" id="ea-leave">立ち去る</button></div></div>';
     showScreen('shop');
     s.querySelector('#ea-leave').addEventListener('click', function () { sfx('click'); resumePlay(); });
     s.querySelector('#ea-heal').addEventListener('click', function () {
-      var price = Math.round(30 + G.floor * 5);
+      var price = Math.round(45 + G.floor * 8);
       if (prop.healLeft <= 0) { toast('回復薬は売り切れだ', 1600); return; }
       if (G.ink < price) { toast('インクが足りない', 1600); return; }
       prop.healLeft--;
-      G.ink -= price; healPlayer(G.player.stats.maxHp * 0.4); render();
+      G.ink -= price; healPlayer(G.player.stats.maxHp * 0.35); render();
     });
     s.querySelectorAll('[data-buy]').forEach(function (card) {
       card.addEventListener('click', function () {
@@ -1466,8 +1467,8 @@ function applyEventEffect(effect) {
     case 'hurt':
       p.hp = Math.max(1, p.hp - p.stats.maxHp * 0.15);
       burst(p.x, p.y, 36, '#ff5d73', 230, 0.7, 4); sfx('hurt'); resumePlay(); break;
-    case 'ink': G.ink += 50 + G.floor * 12; toast('🖋️ インクを手に入れた', 2000); sfx('coin'); resumePlay(); break;
-    case 'pages': G.ink += 24 + G.floor * 3; toast('🖋️ インクを手に入れた', 2000); sfx('page'); resumePlay(); break;
+    case 'ink': G.ink += 28 + G.floor * 7; toast('🖋️ インクを手に入れた', 2000); sfx('coin'); resumePlay(); break;
+    case 'pages': G.ink += 14 + G.floor * 2; toast('🖋️ インクを手に入れた', 2000); sfx('page'); resumePlay(); break;
     case 'relic': gainRelicChoice('イベントの報酬'); break;
     case 'cursed': {
       var r = rollRelicChoices(1)[0];
@@ -1556,8 +1557,8 @@ function checkMilestones() {
     if (!(a.metric in metrics) || G.milestones[a.id]) return;
     if (metrics[a.metric] >= a.goal) {
       G.milestones[a.id] = 1;
-      G.ink += 25;
-      toast('🏅 節目「' + esc(a.name) + '」🖋️+25', 2800);
+      G.ink += 15;
+      toast('🏅 節目「' + esc(a.name) + '」🖋️+15', 2800);
       sfx('relic');
     }
   });

@@ -14,7 +14,7 @@ function mulberry32(seed) {
     return ((t ^ t >>> 14) >>> 0) / 4294967296;
   };
 }
-const enemyScale = f => ({ hp: Math.pow(1.135, f - 1), dmg: Math.pow(1.09, f - 1), xp: 1 + (f - 1) * 0.14 });
+const enemyScale = f => ({ hp: Math.pow(1.17, f - 1), dmg: Math.pow(1.13, f - 1), xp: 1 + (f - 1) * 0.07 });
 
 // 1) データ整合性
 let fail = 0;
@@ -52,32 +52,32 @@ function simulateRun(cls, seed, maxFloor) {
   for (let floor = 1; floor <= maxFloor; floor++) {
     const scale = enemyScale(floor);
     const isBoss = floor % 5 === 0;
-    const enemyCount = isBoss ? 1 : Math.min(26 + floor * 4, 78);
+    const enemyCount = isBoss ? 1 : Math.min(24 + floor * 3, 62);
     // その階層で出る敵の平均HP
     const pool = D.enemies.slice().sort((a, b) => a.hp - b.hp);
     const hi = Math.min(14 + floor * 4, pool.length), lo = Math.max(0, hi - 30);
     const usable = pool.slice(lo, hi);
-    const avgHp = usable.reduce((s, e) => s + e.hp, 0) / usable.length * scale.hp;
+    const avgHp = usable.reduce((s, e) => s + e.hp, 0) / usable.length * 1.5 * scale.hp;
     const avgXp = usable.reduce((s, e) => s + e.xp, 0) / usable.length * scale.xp;
     const m = mods();
-    const dps = cls.damage * (1 + (m.dmg || 0)) * (1 + (level - 1) * 0.045) * cls.attackRate * (1 + (m.rate || 0)) *
+    const dps = cls.damage * (1 + (m.dmg || 0)) * (1 + (level - 1) * 0.025) * cls.attackRate * (1 + (m.rate || 0)) *
       (cls.weapon === 'orbit' ? 1.5 : cls.weapon === 'slash' ? 1.35 : 1.1) * (1 + (m.projectiles || 0) * 0.55);
-    const maxHp = cls.hp + (m.hp || 0) + (level - 1) * 5;
+    const maxHp = cls.hp + (m.hp || 0) + (level - 1) * 3;
     const ttk = avgHp / dps; // 1体討伐秒数
     const clearSec = isBoss
-      ? (D.bosses[(floor / 5 - 1) % D.bosses.length].hp * Math.pow(1.55, floor / 5 - 1)) / dps
+      ? (D.bosses[(floor / 5 - 1) % D.bosses.length].hp * 4.2 * Math.pow(1.9, floor / 5 - 1)) / dps
       : enemyCount * ttk * 0.55; // 範囲攻撃で実質短縮
     // 被弾圧: 接触・弾の期待値（回避率65%想定）
-    const avgDmg = usable.reduce((s, e) => s + e.dmg, 0) / usable.length * scale.dmg;
+    const avgDmg = usable.reduce((s, e) => s + e.dmg, 0) / usable.length * 1.25 * scale.dmg;
     const incoming = isBoss ? avgDmg * 2.2 : avgDmg * Math.min(6, 2 + floor * 0.22);
     const damageTaken = incoming * clearSec * 0.028 * 0.35;
     rows.push({ floor, level, dps: Math.round(dps), maxHp: Math.round(maxHp),
                 ttk: +ttk.toFixed(2), clearSec: Math.round(clearSec),
                 damageTaken: Math.round(damageTaken), hpRatio: +(damageTaken / maxHp).toFixed(2) });
     // 経験値とレベルアップ
-    let gained = isBoss ? 120 * Math.pow(1.55, floor / 5 - 1) : enemyCount * avgXp * 0.8;
+    let gained = isBoss ? 90 * Math.pow(1.9, floor / 5 - 1) : enemyCount * avgXp * 0.8;
     xp += gained;
-    while (xp >= xpNext) { xp -= xpNext; level++; xpNext = Math.round(16 + level * 11 + Math.pow(level, 1.7)); rollRelic(); }
+    while (xp >= xpNext) { xp -= xpNext; level++; xpNext = Math.round(24 + level * 16 + Math.pow(level, 1.85)); rollRelic(); }
     kills += enemyCount;
     if (damageTaken > maxHp * 1.6 && floor > 6) { rows.push({ diedAt: floor }); break; }
   }
