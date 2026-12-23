@@ -660,7 +660,13 @@ function damageEnemy(e, amount, opts) {
   var dmg = amount * (crit ? st.critDmg : 1);
   if (e.def.behavior === 'shield' && !opts.pierce) dmg *= 0.55;
   e.hp -= dmg; e.flash = 1;
-  if (opts.knock) { e.knockX += Math.cos(opts.knock) * 190; e.knockY += Math.sin(opts.knock) * 190; }
+  if (opts.knock) {
+    var kMul = e.boss ? 0.12 : e.elite ? 0.4 : 1;
+    e.knockX += Math.cos(opts.knock) * 190 * kMul;
+    e.knockY += Math.sin(opts.knock) * 190 * kMul;
+    var kLen = Math.hypot(e.knockX, e.knockY);
+    if (kLen > 420) { e.knockX *= 420 / kLen; e.knockY *= 420 / kLen; }
+  }
   floatText(e.x, e.y - e.r, fmt(Math.max(1, Math.round(dmg))), crit ? '#ffd76e' : '#ffffff', crit ? 23 : 15);
   burst(e.x, e.y, crit ? 12 : 5, crit ? '#ffd76e' : e.def.accent, 150, 0.4, 3.2);
   if (st.fire > 0 && !opts.noStatus) { e.burn = 2.4; e.burnDps = Math.max(e.burnDps, st.damage * st.fire); }
@@ -1175,9 +1181,14 @@ function updateEnemies(dt) {
         }
       }
     }
-    e.x += (vx + e.knockX) * dt; e.y += (vy + e.knockY) * dt;
+    var mvx = (vx + e.knockX) * dt, mvy = (vy + e.knockY) * dt;
+    var steps = Math.max(1, Math.ceil(Math.hypot(mvx, mvy) / 10));
+    for (var ms = 0; ms < steps; ms++) {
+      e.x += mvx / steps; e.y += mvy / steps;
+      if (!(behavior === 'burrower' && e.state === 1)) collide(e);
+    }
     e.knockX *= Math.pow(0.001, dt); e.knockY *= Math.pow(0.001, dt);
-    if (!(behavior === 'burrower' && e.state === 1)) collide(e);
+    if (!(behavior === 'burrower' && e.state === 1)) rescueIfStuck(e);
     // contact damage
     if (!e.dead && d < e.r + p.r + 2 && e.touchCd <= 0) {
       e.touchCd = 0.85;
