@@ -251,7 +251,7 @@ function renderClassSelect(seedStr) {
   var cards = D.classes.map(function (c) {
     var cell = WEAPON_CELL[c.weapon] || 0;
     return '<div class="ea-card' + (c.id === selId ? ' sel' : '') + '" data-id="' + c.id + '">' +
-      '<div class="ea-card-img" style="background-image:url(' + BASE + 'assets/heroes.jpg);background-position:' + (cell * 50) + '% center"></div>' +
+      '<div class="ea-card-img" style="background-image:url(' + BASE + 'assets/heroes.jpg);background-position:' + (cell * 50) + '% 14%"></div>' +
       '<div class="ea-card-name">' + c.icon + ' ' + esc(c.name) + '</div>' +
       '<div class="ea-card-sub">' + esc(c.title) + '</div>' +
       '<div class="ea-card-desc">' + esc(c.desc) + '<br><br>❤️ ' + c.hp + '　⚔️ ' + c.damage +
