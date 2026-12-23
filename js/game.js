@@ -25,97 +25,20 @@ function fmt(n) { return Math.floor(n).toLocaleString('ja-JP'); }
 function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 function el(tag, cls, html) { var e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; }
 
-/* ---------- persistent meta ---------- */
-var META_KEY = 'ea_meta_v1', RUN_KEY = 'ea_run_v1';
-function loadMeta() {
-  try {
-    var m = JSON.parse(localStorage.getItem(META_KEY) || 'null');
-    if (m && typeof m === 'object') return m;
-  } catch (e) {}
-  return { pages: 0, upgrades: {}, achievements: {}, seenRelics: {}, seenEnemies: {},
-           stats: { runs: 0, deaths: 0, kills: 0, bosses: 0, bestFloor: 0, totalInk: 0 },
-           lastClass: null, bestScore: 0 };
-}
-var meta = loadMeta();
-function saveMeta() { try { localStorage.setItem(META_KEY, JSON.stringify(meta)); } catch (e) {} }
+/* 保存は前提にしない設計。localStorageは、同じ起動中にページが
+   再読み込みされた時の途中再開（うっかり対策）にだけ使う。 */
+var RUN_KEY = 'ea_run_v1';
+var lastClassId = null;
 function loadRunSave() { try { return JSON.parse(localStorage.getItem(RUN_KEY) || 'null'); } catch (e) { return null; } }
 function clearRunSave() { try { localStorage.removeItem(RUN_KEY); } catch (e) {} }
-/* GRAVITYのブラウザはアプリを閉じるとlocalStorageが消えるため、
-   長期保存は「引き継ぎコード」でプレイヤー自身に保管してもらう方式にする。 */
 function currentRunSnapshot() {
   if (!G.player || G.state === 'result') return loadRunSave();
   var p = G.player;
   return { seedStr: G.seedStr, floor: G.floor, classId: p.cls.id, hp: p.hp,
-    kills: G.kills, bossesKilled: G.bossesKilled, ink: G.ink, pagesRun: G.pagesRun,
+    kills: G.kills, bossesKilled: G.bossesKilled, ink: G.ink,
     relics: G.relics, level: G.level, xp: G.xp, xpNext: G.xpNext, runTime: G.runTime,
     blessingId: G.blessing ? G.blessing.id : null };
 }
-function encodeSave(includeRun) {
-  function idxList(obj, arr) {
-    var out = [];
-    arr.forEach(function (item, i) { if (obj[item.id]) out.push(i); });
-    return out;
-  }
-  var data = {
-    v: 1, pages: meta.pages, up: meta.upgrades, ach: idxList(meta.achievements, D.achievements),
-    sr: idxList(meta.seenRelics, D.relics),
-    se: idxList(meta.seenEnemies, D.enemies.concat(D.bosses)),
-    st: meta.stats, lc: meta.lastClass, bs: meta.bestScore,
-    run: includeRun ? currentRunSnapshot() : null
-  };
-  var json = JSON.stringify(data);
-  var b64 = btoa(unescape(encodeURIComponent(json))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  return 'EA1.' + b64 + '.' + hashStr(json).toString(36);
-}
-function decodeSave(code) {
-  code = String(code || '').trim();
-  var parts = code.split('.');
-  if (parts.length !== 3 || parts[0] !== 'EA1') return null;
-  var b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-  while (b64.length % 4) b64 += '=';
-  var json;
-  try { json = decodeURIComponent(escape(atob(b64))); } catch (e) { return null; }
-  if (hashStr(json).toString(36) !== parts[2]) return null;
-  try { return JSON.parse(json); } catch (e) { return null; }
-}
-function applySaveCode(code) {
-  var data = decodeSave(code);
-  if (!data || data.v !== 1) return false;
-  function idxObj(list, arr) {
-    var out = {};
-    (list || []).forEach(function (i) { if (arr[i]) out[arr[i].id] = 1; });
-    return out;
-  }
-  meta = {
-    pages: Math.max(0, Math.floor(data.pages || 0)),
-    upgrades: (data.up && typeof data.up === 'object') ? data.up : {},
-    achievements: idxObj(data.ach, D.achievements),
-    seenRelics: idxObj(data.sr, D.relics),
-    seenEnemies: idxObj(data.se, D.enemies.concat(D.bosses)),
-    stats: Object.assign({ runs: 0, deaths: 0, kills: 0, bosses: 0, bestFloor: 0, totalInk: 0 }, data.st || {}),
-    lastClass: data.lc || null, bestScore: data.bs || 0
-  };
-  saveMeta();
-  if (data.run && data.run.seedStr && data.run.floor) {
-    try { localStorage.setItem(RUN_KEY, JSON.stringify(data.run)); } catch (e) {}
-  } else clearRunSave();
-  return true;
-}
-function copyText(text, done) {
-  function fallback() {
-    var ta = document.createElement('textarea');
-    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
-    document.body.appendChild(ta); ta.focus(); ta.select();
-    var ok = false;
-    try { ok = document.execCommand('copy'); } catch (e) {}
-    document.body.removeChild(ta);
-    done(ok);
-  }
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(text).then(function () { done(true); }, fallback);
-  } else fallback();
-}
-
 /* ---------- images ---------- */
 var IMG = {};
 ['keyart', 'biomes', 'bosses', 'heroes'].forEach(function (name) {
@@ -168,7 +91,7 @@ function buildDOM() {
     '<div class="ea-bi-title"></div><div class="ea-bi-name"></div><div class="ea-bi-desc"></div>';
   app.appendChild(hud.bossIntro);
 
-  ['title', 'class', 'meta', 'codex', 'help', 'pause', 'bag', 'levelup', 'shop', 'event', 'result'].forEach(function (name) {
+  ['title', 'class', 'help', 'pause', 'bag', 'levelup', 'shop', 'event', 'result'].forEach(function (name) {
     var s = el('div', 'ea-screen ea-hidden'); s.id = 'ea-screen-' + name; app.appendChild(s); screens[name] = s;
   });
   resize();
@@ -209,8 +132,8 @@ var G = {
   map: null, rooms: [], props: [], enemies: [], projectiles: [], eProjectiles: [],
   pickups: [], particles: [], texts: [], hazards: [], slashes: [],
   player: null, cam: { x: 0, y: 0 }, boss: null, bossDefeated: false,
-  kills: 0, ink: 0, pagesRun: 0, relics: {}, level: 1, xp: 0, xpNext: 12,
-  levelQueue: 0, buffAtk: 1, scoreSent: false, newAchievements: [],
+  kills: 0, ink: 0, relics: {}, level: 1, xp: 0, xpNext: 12,
+  levelQueue: 0, buffAtk: 1, scoreSent: false, milestones: {},
   timeStop: 0, runTime: 0, daily: false, interactCd: 0, hazardTimer: 4,
   titleParticles: [], blessing: null
 };
@@ -231,7 +154,6 @@ function aggregateMods() {
     if (!m) return;
     Object.keys(m).forEach(function (k) { mods[k] = (mods[k] || 0) + m[k] * stacks; });
   }
-  D.meta.forEach(function (m) { add(m.mods, meta.upgrades[m.id] || 0); });
   if (G.blessing) add(G.blessing.mods, 1);
   Object.keys(G.relics).forEach(function (id) {
     var r = relicById(id); if (r) add(r.mods, G.relics[id]);
@@ -291,27 +213,19 @@ function renderTitle() {
     (run ? '<button class="ea-btn primary" id="ea-continue">📖 続きから（地下' + run.floor + '階）</button>' : '') +
     '<button class="ea-btn ' + (run ? '' : 'primary') + '" id="ea-start">🗝️ アーカイブへ潜る</button>' +
     '<button class="ea-btn" id="ea-daily">🌙 本日の回廊（日替わり）</button>' +
-    '<div class="ea-row"><button class="ea-btn small" id="ea-meta-btn">🏛️ 書庫の強化</button>' +
-    '<button class="ea-btn small" id="ea-codex-btn">📚 図鑑</button>' +
-    '<button class="ea-btn small" id="ea-help-btn">❓ 遊び方</button></div>' +
-    '<div class="ea-row"><button class="ea-btn small" id="ea-sound-btn">' + (AU.isMuted() ? '🔇 音 OFF' : '🔊 音 ON') + '</button>' +
-    '<button class="ea-btn small" id="ea-seed-btn">🎲 シード指定</button>' +
-    '<button class="ea-btn small" id="ea-code-btn">🔑 引き継ぎ</button></div>' +
+    '<div class="ea-row"><button class="ea-btn small" id="ea-help-btn">❓ 遊び方</button>' +
+    '<button class="ea-btn small" id="ea-sound-btn">' + (AU.isMuted() ? '🔇 音 OFF' : '🔊 音 ON') + '</button>' +
+    '<button class="ea-btn small" id="ea-seed-btn">🎲 シード指定</button></div>' +
     '</div>' +
-    '<div class="ea-foot">最高到達 地下' + (meta.stats.bestFloor || 0) + '階 ／ ベストスコア ' + fmt(meta.bestScore) +
-    '<br>所持ページ 📄 ' + fmt(meta.pages) + '　討伐 ' + fmt(meta.stats.kills) + '体' +
-    '<br>⚠️ アプリを閉じると記録が消えます。「引き継ぎ」コードを保管してください</div>';
+    '<div class="ea-foot">1回の探索で完結するローグライク。<br>レリックを集め、守護者を倒し、どこまで深く潜れるか。</div>';
   showScreen('title');
   function on(id, fn) { var b = s.querySelector(id); if (b) b.addEventListener('click', function () { AU.init(); sfx('click'); fn(); }); }
   on('#ea-start', function () { renderClassSelect(''); });
   on('#ea-daily', function () { renderClassSelect(dailySeed()); });
   on('#ea-continue', function () { continueRun(run); });
-  on('#ea-meta-btn', renderMeta);
-  on('#ea-codex-btn', function () { renderCodex('relics'); });
   on('#ea-help-btn', renderHelp);
   on('#ea-sound-btn', function () { AU.setMuted(!AU.isMuted()); renderTitle(); });
   on('#ea-seed-btn', renderSeedInput);
-  on('#ea-code-btn', renderSaveCode);
   AU.stopBgm();
 }
 function renderSeedInput() {
@@ -328,41 +242,12 @@ function renderSeedInput() {
     renderClassSelect(v ? v.toUpperCase() : '');
   });
 }
-function renderSaveCode() {
-  G.state = 'help';
-  var s = screens.help;
-  var code = encodeSave(true);
-  var run = loadRunSave();
-  s.innerHTML = '<div class="ea-panel"><h2>🔑 引き継ぎコード</h2>' +
-    '<p class="ea-lead">アプリを閉じると記録が消えてしまうため、<br>このコードをメモやチャットに保管してください。<br>' +
-    '次に開いた時、下に貼り付けると復元できます。' +
-    (run ? '<br>（地下' + run.floor + '階の途中経過も含まれます）' : '') + '</p>' +
-    '<textarea class="ea-code-box" id="ea-code-out" readonly>' + esc(code) + '</textarea>' +
-    '<div style="height:10px"></div><button class="ea-btn primary" id="ea-code-copy">📋 コードをコピー</button>' +
-    '<div style="height:16px"></div>' +
-    '<textarea class="ea-code-box" id="ea-code-in" placeholder="保管したコードをここに貼り付け"></textarea>' +
-    '<div style="height:10px"></div><button class="ea-btn" id="ea-code-apply">📥 コードから復元する</button>' +
-    '<div style="height:10px"></div><button class="ea-btn" id="ea-back">戻る</button></div>';
-  showScreen('help');
-  s.querySelector('#ea-back').addEventListener('click', renderTitle);
-  s.querySelector('#ea-code-copy').addEventListener('click', function () {
-    copyText(code, function (ok) {
-      toast(ok ? '📋 コピーしました。安全な場所に保管してください' : 'コピーできませんでした。コードを長押しで選択してください', 3200);
-      sfx(ok ? 'relic' : 'click');
-    });
-  });
-  s.querySelector('#ea-code-apply').addEventListener('click', function () {
-    var v = s.querySelector('#ea-code-in').value;
-    if (applySaveCode(v)) { sfx('relic'); toast('📥 復元しました', 2400); renderTitle(); }
-    else { sfx('click'); toast('コードが正しくありません。コピーの欠けがないか確認してください', 3200); }
-  });
-}
 var pendingSeed = '';
 function renderClassSelect(seedStr) {
   pendingSeed = seedStr || '';
   G.state = 'class';
   var s = screens.class;
-  var selId = meta.lastClass || D.classes[0].id;
+  var selId = lastClassId || D.classes[0].id;
   var cards = D.classes.map(function (c) {
     var cell = WEAPON_CELL[c.weapon] || 0;
     return '<div class="ea-card' + (c.id === selId ? ' sel' : '') + '" data-id="' + c.id + '">' +
@@ -403,88 +288,8 @@ function renderClassSelect(seedStr) {
   markBlessing();
   s.querySelector('#ea-back').addEventListener('click', renderTitle);
   s.querySelector('#ea-go').addEventListener('click', function () {
-    meta.lastClass = selId; saveMeta();
+    lastClassId = selId;
     startRun(selId, pendingSeed, blessingId);
-  });
-}
-function renderMeta() {
-  G.state = 'meta';
-  var s = screens.meta;
-  var items = D.meta.map(function (m) {
-    var lv = meta.upgrades[m.id] || 0;
-    var cost = Math.round(m.costBase * Math.pow(1.7, lv));
-    var maxed = lv >= m.max;
-    return '<div class="ea-list-item"><div class="ea-li-icon">' + m.icon + '</div>' +
-      '<div class="ea-li-main"><div class="ea-li-name">' + esc(m.name) + ' <span style="color:#5ee7d8">Lv.' + lv + '/' + m.max + '</span></div>' +
-      '<div class="ea-li-desc">' + esc(m.desc) + '</div></div>' +
-      '<div class="ea-li-side"><button class="ea-btn small" data-meta="' + m.id + '" ' +
-      (maxed || meta.pages < cost ? 'disabled' : '') + '>' + (maxed ? 'MAX' : '📄 ' + cost) + '</button></div></div>';
-  }).join('');
-  s.innerHTML = '<div class="ea-panel"><h2>🏛️ 書庫の強化</h2>' +
-    '<p class="ea-lead">潜るたびに集まるページで司書を強化できます。<br>アプリを閉じると消えるので、🔑引き継ぎコードで保管を。<br>所持ページ 📄 <b style="color:#f7e3ac">' + fmt(meta.pages) + '</b></p>' +
-    '<div class="ea-scroll">' + items + '</div><div style="height:12px"></div>' +
-    '<button class="ea-btn" id="ea-back">戻る</button></div>';
-  showScreen('meta');
-  s.querySelector('#ea-back').addEventListener('click', renderTitle);
-  s.querySelectorAll('[data-meta]').forEach(function (b) {
-    b.addEventListener('click', function () {
-      var m = D.meta.filter(function (x) { return x.id === b.getAttribute('data-meta'); })[0];
-      var lv = meta.upgrades[m.id] || 0;
-      var cost = Math.round(m.costBase * Math.pow(1.7, lv));
-      if (lv >= m.max || meta.pages < cost) return;
-      meta.pages -= cost; meta.upgrades[m.id] = lv + 1; saveMeta(); sfx('relic'); renderMeta();
-    });
-  });
-}
-function renderCodex(tab) {
-  G.state = 'codex';
-  var s = screens.codex;
-  var body = '';
-  if (tab === 'relics') {
-    body = '<div class="ea-grid">' + D.relics.map(function (r) {
-      var seen = meta.seenRelics[r.id];
-      return '<div class="ea-grid-item' + (seen ? '' : ' locked') + '" data-tip="' +
-        esc(seen ? r.name + '：' + r.desc : 'まだ見ていないレリック') + '">' +
-        '<div class="ea-gi-icon">' + (seen ? r.icon : '❔') + '</div>' +
-        '<div class="ea-gi-name">' + (seen ? esc(r.name) : '？？？') + '</div></div>';
-    }).join('') + '</div>';
-  } else if (tab === 'enemies') {
-    body = '<div class="ea-grid">' + D.enemies.concat(D.bosses).map(function (e) {
-      var seen = meta.seenEnemies[e.id];
-      return '<div class="ea-grid-item' + (seen ? '' : ' locked') + '" data-tip="' +
-        esc(seen ? e.name + '：' + e.desc : 'まだ出会っていない存在') + '">' +
-        '<div class="ea-gi-icon">' + (seen ? e.icon : '❔') + '</div>' +
-        '<div class="ea-gi-name">' + (seen ? esc(e.name) : '？？？') + '</div></div>';
-    }).join('') + '</div>';
-  } else {
-    body = D.achievements.map(function (a) {
-      var got = meta.achievements[a.id];
-      return '<div class="ea-list-item" style="' + (got ? '' : 'opacity:.45') + '">' +
-        '<div class="ea-li-icon">' + (got ? a.icon : '🔒') + '</div>' +
-        '<div class="ea-li-main"><div class="ea-li-name">' + esc(a.name) + '</div>' +
-        '<div class="ea-li-desc">' + esc(a.desc) + '</div></div></div>';
-    }).join('');
-  }
-  s.innerHTML = '<div class="ea-panel"><h2>📚 図鑑</h2>' +
-    '<p class="ea-lead" id="ea-codex-tip">項目をタップすると説明が出ます</p>' +
-    '<div class="ea-tabs">' +
-    '<div class="ea-tab' + (tab === 'relics' ? ' sel' : '') + '" data-tab="relics">レリック ' +
-      Object.keys(meta.seenRelics).length + '/' + D.relics.length + '</div>' +
-    '<div class="ea-tab' + (tab === 'enemies' ? ' sel' : '') + '" data-tab="enemies">魔物 ' +
-      Object.keys(meta.seenEnemies).length + '/' + (D.enemies.length + D.bosses.length) + '</div>' +
-    '<div class="ea-tab' + (tab === 'ach' ? ' sel' : '') + '" data-tab="ach">実績 ' +
-      Object.keys(meta.achievements).length + '/' + D.achievements.length + '</div></div>' +
-    '<div class="ea-scroll">' + body + '</div><div style="height:12px"></div>' +
-    '<button class="ea-btn" id="ea-back">戻る</button></div>';
-  showScreen('codex');
-  s.querySelector('#ea-back').addEventListener('click', renderTitle);
-  s.querySelectorAll('[data-tab]').forEach(function (t) {
-    t.addEventListener('click', function () { sfx('click'); renderCodex(t.getAttribute('data-tab')); });
-  });
-  s.querySelectorAll('[data-tip]').forEach(function (item) {
-    item.addEventListener('click', function () {
-      s.querySelector('#ea-codex-tip').textContent = item.getAttribute('data-tip'); sfx('select');
-    });
   });
 }
 function renderHelp() {
@@ -494,8 +299,8 @@ function renderHelp() {
     '<b>目的</b><br>無限に続く大図書館「アーカイブ」を、できるだけ深く潜るローグライクです。階層が深いほどスコアが伸びます。<br><br>' +
     '<b>操作（指1本）</b><br>👆 スライド：移動（攻撃は自動）<br>👆 タップ：スキル発動<br>💨 フリック：ダッシュ（無敵）<br>🌟 ダブルタップ：奥義（ゲージMAX時）<br><br>' +
     '<b>探索</b><br>階段🌀で次の階層へ。5階ごとに守護者（ボス）が待ち受けます。宝箱・商人・祭壇・泉・謎のイベント部屋を探しましょう。地図は左上に表示されます。<br><br>' +
-    '<b>成長</b><br>魔物を倒して結晶を集めるとレベルアップし、レリックを1つ選べます。同じ系統（炎・氷・雷・虚無など）を重ねるとシナジーが強くなります。インク🖋️は商人との取引、ページ📄は永続強化に使います。<br><br>' +
-    '<b>終わりと引き継ぎ</b><br>倒れるか、一時停止から「帰還する」を選ぶと終了。アプリを閉じると記録が消えてしまうため、リザルト画面やタイトルの「🔑引き継ぎ」でコードをコピーして保管し、次に開いた時に貼り付けて復元してください。途中経過もコードに含まれます。' +
+    '<b>成長</b><br>魔物を倒して結晶を集めるとレベルアップし、レリックを1つ選べます。同じ系統（炎・氷・雷・虚無など）を重ねるとシナジーが強くなります。インク🖋️は商人との取引に使います。開始時の祝福とレリックの組み合わせで、その探索だけのビルドを作りましょう。<br><br>' +
+    '<b>終わり</b><br>倒れるか、一時停止から「帰還する」を選ぶと終了。成長はその探索の中で完結します。節目を達成するとインクのご褒美があります。' +
     '</div></div><div style="height:12px"></div><button class="ea-btn" id="ea-back">戻る</button></div>';
   showScreen('help');
   s.querySelector('#ea-back').addEventListener('click', renderTitle);
@@ -508,18 +313,10 @@ function renderPause() {
     '<p class="ea-lead">地下' + G.floor + '階 ／ ' + esc(G.biome.name) + '<br>シード「' + esc(G.seedStr) + '」</p>' +
     '<button class="ea-btn primary" id="ea-resume">📖 探索に戻る</button><div style="height:10px"></div>' +
     '<button class="ea-btn" id="ea-sound">' + (AU.isMuted() ? '🔇 音 OFF' : '🔊 音 ON') + '</button><div style="height:10px"></div>' +
-    '<button class="ea-btn" id="ea-copy-code">🔑 引き継ぎコードをコピー（途中経過入り）</button><div style="height:10px"></div>' +
     '<button class="ea-btn" id="ea-retire">🏠 帰還する（スコア確定）</button></div>';
   showScreen('pause');
   s.querySelector('#ea-resume').addEventListener('click', function () { sfx('click'); resumePlay(); });
   s.querySelector('#ea-sound').addEventListener('click', function () { AU.setMuted(!AU.isMuted()); G.state = 'playing'; renderPause(); });
-  s.querySelector('#ea-copy-code').addEventListener('click', function () {
-    saveRun();
-    copyText(encodeSave(true), function (ok) {
-      toast(ok ? '📋 コピーしました。安全な場所に保管してください' : 'コピーできませんでした。タイトルの「引き継ぎ」から長押しで選択してください', 3400);
-      sfx(ok ? 'relic' : 'click');
-    });
-  });
   s.querySelector('#ea-retire').addEventListener('click', function () { sfx('click'); endRun(false, true); });
 }
 function resumePlay() { G.state = 'playing'; showScreen(null); }
@@ -538,7 +335,7 @@ function renderBag() {
     '<p class="ea-lead">Lv.' + G.level + '　❤️ ' + Math.ceil(p.hp) + '/' + st.maxHp +
     '　⚔️ ' + Math.round(st.damage) + '　🏃 ' + Math.round(st.speed) +
     '<br>🛡️ 防御 ' + Math.round(st.armor) + '　🎯 会心 ' + Math.round(st.crit * 100) + '%' +
-    '　🖋️ ' + fmt(G.ink) + '　📄 ' + fmt(G.pagesRun) + '</p>' +
+    '　🖋️ ' + fmt(G.ink) + '</p>' +
     '<div class="ea-scroll">' + relicList + '</div><div style="height:12px"></div>' +
     '<button class="ea-btn primary" id="ea-close">閉じる</button></div>';
   showScreen('bag');
@@ -551,14 +348,13 @@ function startRun(classId, seedStr, blessingId) {
   var cls = classById(classId);
   G.seedStr = seedStr || ('ARCHIVE-' + Math.floor(Math.random() * 899999 + 100000));
   G.daily = G.seedStr.indexOf('DAILY-') === 0;
-  G.floor = 1; G.kills = 0; G.bossesKilled = 0; G.ink = 30; G.pagesRun = 0;
+  G.floor = 1; G.kills = 0; G.bossesKilled = 0; G.ink = 30;
   G.relics = {}; G.level = 1; G.xp = 0; G.xpNext = 12; G.levelQueue = 0;
-  G.buffAtk = 1; G.scoreSent = false; G.newAchievements = []; G.runTime = 0;
+  G.buffAtk = 1; G.scoreSent = false; G.milestones = {}; G.runTime = 0;
   G.player = newPlayer(cls);
   refreshPlayerStats(false);
   G.player.hp = G.player.stats.maxHp;
   G.player.shield = G.player.stats.shieldMax;
-  meta.stats.runs++; saveMeta();
   genFloor(1);
   G.state = 'playing'; showScreen(null);
   hud.skillIcon.textContent = cls.skill.icon;
@@ -578,9 +374,9 @@ function continueRun(run) {
   if (!run) { renderTitle(); return; }
   G.seedStr = run.seedStr; G.daily = G.seedStr.indexOf('DAILY-') === 0;
   G.floor = run.floor; G.kills = run.kills || 0; G.bossesKilled = run.bossesKilled || 0;
-  G.ink = run.ink || 0; G.pagesRun = run.pagesRun || 0; G.relics = run.relics || {};
+  G.ink = run.ink || 0; G.relics = run.relics || {};
   G.level = run.level || 1; G.xp = run.xp || 0; G.xpNext = run.xpNext || 12;
-  G.levelQueue = 0; G.buffAtk = 1; G.scoreSent = false; G.newAchievements = [];
+  G.levelQueue = 0; G.buffAtk = 1; G.scoreSent = false; G.milestones = {};
   G.runTime = run.runTime || 0;
   G.blessing = blessingById(run.blessingId);
   G.player = newPlayer(classById(run.classId));
@@ -745,7 +541,6 @@ function spawnEnemies(rng, isBoss) {
   }
 }
 function makeEnemy(def, x, y, scale, elite, rng) {
-  meta.seenEnemies[def.id] = 1;
   return {
     def: def, x: x, y: y, vx: 0, vy: 0, r: def.radius * (elite ? 1.35 : 1),
     hp: def.hp * scale.hp * (elite ? 6 : 1), maxHp: def.hp * scale.hp * (elite ? 6 : 1),
@@ -861,7 +656,7 @@ function damageEnemy(e, amount, opts) {
 function checkKill(e) {
   if (e.dead || e.hp > 0) return;
   e.dead = true;
-  G.kills++; meta.stats.kills++;
+  G.kills++;
   var p = G.player;
   burst(e.x, e.y, e.boss ? 130 : e.elite ? 46 : 18, e.def.accent, e.boss ? 330 : 210, 0.85, 4.2);
   burst(e.x, e.y, e.boss ? 60 : 10, '#fff3d0', 150, 0.7, 3);
@@ -893,10 +688,10 @@ function checkKill(e) {
     }
   }
   if (e.boss) onBossKilled(e);
-  checkAchievements();
+  checkMilestones();
 }
 function onBossKilled(e) {
-  G.bossesKilled++; meta.stats.bosses++;
+  G.bossesKilled++;
   G.bossDefeated = true; G.boss = null;
   hud.bossbar.classList.add('ea-hidden');
   G.shake = Math.max(G.shake, 16); G.slowmo = 0.7;
@@ -905,7 +700,6 @@ function onBossKilled(e) {
   G.props.push({ kind: 'stairs', x: room.cx, y: room.cy - TILE * 4, r: 32, used: false });
   G.props.push({ kind: 'chest', x: room.cx - 70, y: room.cy - TILE * 4, r: 30, used: false, bossChest: true });
   gainRelicChoice('守護者の遺産');
-  saveMeta();
 }
 function healPlayer(amount, silent) {
   var p = G.player;
@@ -971,7 +765,6 @@ function rollRelicChoices(n) {
 }
 function addRelic(r) {
   G.relics[r.id] = (G.relics[r.id] || 0) + 1;
-  meta.seenRelics[r.id] = 1;
   var p = G.player;
   refreshPlayerStats(true);
   if (r.mods && r.mods.hp) healPlayer(r.mods.hp, true);
@@ -979,7 +772,7 @@ function addRelic(r) {
   if (r.mods && r.mods.shield) p.shield = p.stats.shieldMax;
   burst(p.x, p.y, 42, '#ffd76e', 240, 0.8, 4);
   sfx('relic');
-  saveMeta(); updateHUD();
+  updateHUD();
 }
 var RARITY = ['', '★', '★★', '★★★', '★★★★'];
 var RARITY_COLOR = ['', '#cfd6f2', '#5ee7d8', '#c792ff', '#ffd76e'];
@@ -1007,7 +800,7 @@ function openLevelUp() {
       G.levelQueue--;
       if (G.levelQueue > 0) openLevelUp();
       else resumePlay();
-      checkAchievements();
+      checkMilestones();
     });
   });
 }
@@ -1023,7 +816,7 @@ function gainRelicChoice(title) {
   s.querySelectorAll('[data-relic]').forEach(function (card) {
     card.addEventListener('click', function () {
       addRelic(relicById(card.getAttribute('data-relic')));
-      resumePlay(); checkAchievements();
+      resumePlay(); checkMilestones();
     });
   });
 }
@@ -1477,8 +1270,8 @@ function updatePickups(dt) {
     }
     if (d2 < 34 * 34) {
       if (pk.kind === 'gem') { gainXp(pk.value); sfx('page', { vol: 0.3 }); }
-      else if (pk.kind === 'ink') { G.ink += pk.value; meta.stats.totalInk += pk.value; floatText(p.x, p.y - 26, '🖋️+' + pk.value, '#ffe9b0', 14); sfx('coin', { vol: 0.45 }); }
-      else if (pk.kind === 'page') { G.pagesRun += pk.value; floatText(p.x, p.y - 26, '📄+' + pk.value, '#aee9ff', 15); sfx('page', { vol: 0.6 }); }
+      else if (pk.kind === 'ink') { G.ink += pk.value; floatText(p.x, p.y - 26, '🖋️+' + pk.value, '#ffe9b0', 14); sfx('coin', { vol: 0.45 }); }
+      else if (pk.kind === 'page') { var inkGain = pk.value * 4; G.ink += inkGain; floatText(p.x, p.y - 26, '🖋️+' + inkGain, '#aee9ff', 15); sfx('page', { vol: 0.6 }); }
       else if (pk.kind === 'heart') { healPlayer(pk.value); }
       G.pickups.splice(i, 1);
       updateHUD();
@@ -1517,7 +1310,7 @@ function updateProps(dt) {
           G.enemies.push(m);
         }
       } else {
-        G.ink += 40 + G.floor * 9; G.pagesRun += 2;
+        G.ink += 48 + G.floor * 9;
         gainRelicChoice('宝箱のレリック');
       }
       G.interactCd = 0.8;
@@ -1573,7 +1366,7 @@ function openShop(prop) {
         G.ink -= item.price;
         addRelic(item.relic);
         stock[Number(card.getAttribute('data-buy'))] = null;
-        render(); checkAchievements();
+        render(); checkMilestones();
       });
     });
   }
@@ -1624,7 +1417,7 @@ function applyEventEffect(effect) {
       p.hp = Math.max(1, p.hp - p.stats.maxHp * 0.15);
       burst(p.x, p.y, 36, '#ff5d73', 230, 0.7, 4); sfx('hurt'); resumePlay(); break;
     case 'ink': G.ink += 50 + G.floor * 12; toast('🖋️ インクを手に入れた', 2000); sfx('coin'); resumePlay(); break;
-    case 'pages': G.pagesRun += 4 + Math.floor(G.floor / 2); toast('📄 ページを手に入れた', 2000); sfx('page'); resumePlay(); break;
+    case 'pages': G.ink += 24 + G.floor * 3; toast('🖋️ インクを手に入れた', 2000); sfx('page'); resumePlay(); break;
     case 'relic': gainRelicChoice('イベントの報酬'); break;
     case 'cursed': {
       var r = rollRelicChoices(1)[0];
@@ -1706,49 +1499,35 @@ function updateFx(dt) {
       color: G.biome ? G.biome.glow : '#ffe9b0', size: 1.6 + Math.random() * 2.2, grav: -6 });
   }
 }
-function checkAchievements() {
-  var metrics = {
-    floor: G.floor, kills: meta.stats.kills, bosses: meta.stats.bosses,
-    relics: Object.keys(G.relics).length, ink: meta.stats.totalInk,
-    runs: meta.stats.runs, deaths: meta.stats.deaths, level: G.level
-  };
+function checkMilestones() {
+  var metrics = { floor: G.floor, kills: G.kills, bosses: G.bossesKilled || 0,
+    relics: Object.keys(G.relics).length, level: G.level };
   D.achievements.forEach(function (a) {
-    if (!meta.achievements[a.id] && (metrics[a.metric] || 0) >= a.goal) {
-      meta.achievements[a.id] = 1;
-      G.newAchievements.push(a);
-      toast('🏅 実績解除「' + esc(a.name) + '」', 2800);
+    if (!(a.metric in metrics) || G.milestones[a.id]) return;
+    if (metrics[a.metric] >= a.goal) {
+      G.milestones[a.id] = 1;
+      G.ink += 25;
+      toast('🏅 節目「' + esc(a.name) + '」🖋️+25', 2800);
       sfx('relic');
     }
   });
-  saveMeta();
 }
 function endRun(died, retired) {
   if (G.state === 'result') return;
   G.state = 'result';
   AU.stopBgm();
   if (died) {
-    meta.stats.deaths++;
     sfx('death');
     burst(G.player.x, G.player.y, 130, '#c792ff', 360, 1.2, 5);
     G.shake = 18;
   }
-  var pagesEarned = G.pagesRun + Math.floor(G.floor * 1.6) + (G.bossesKilled || 0) * 6;
-  meta.pages += pagesEarned;
-  meta.stats.bestFloor = Math.max(meta.stats.bestFloor, G.floor);
   var sc = score();
-  meta.bestScore = Math.max(meta.bestScore, sc);
-  checkAchievements();
-  saveMeta();
   clearRunSave();
   hud.bossbar.classList.add('ea-hidden');
   var mins = Math.floor(G.runTime / 60), secs = Math.floor(G.runTime % 60);
-  var achHtml = G.newAchievements.length
-    ? '<div class="ea-ach-new">🏅 新しい実績<br>' + G.newAchievements.map(function (a) {
-        return a.icon + ' ' + esc(a.name);
-      }).join('<br>') + '</div>' : '';
   var s = screens.result;
   s.innerHTML = '<div class="ea-panel"><h2>' + (died ? '📕 物語は途絶えた' : '📗 帰還した') + '</h2>' +
-    '<p class="ea-lead">' + (died ? 'しかし、集めたページは引き継ぎコードに残る。' : '無事に書庫へ戻ってきた。') + '</p>' +
+    '<p class="ea-lead">' + (died ? '物語はここで途絶えた。次はもっと深くへ。' : '無事に書庫へ戻ってきた。') + '</p>' +
     '<div class="ea-result-score">' + fmt(sc) + '</div>' +
     '<div class="ea-seed">SCORE</div><div style="height:10px"></div>' +
     '<div class="ea-scroll"><div class="ea-result-rows">' +
@@ -1758,13 +1537,9 @@ function endRun(died, retired) {
     'レベル <b>Lv.' + G.level + '</b><br>' +
     'レリック <b>' + Object.keys(G.relics).length + '種</b><br>' +
     '探索時間 <b>' + mins + '分' + secs + '秒</b><br>' +
-    '持ち帰ったページ <b>📄 ' + fmt(pagesEarned) + '</b><br>' +
-    'シード <b>' + esc(G.seedStr) + '</b></div>' + achHtml + '</div>' +
-    '<div style="height:12px"></div>' +
-    '<p class="ea-lead" style="margin:0 0 8px">🔑 アプリを閉じる前に、引き継ぎコードを保管してください</p>' +
-    '<textarea class="ea-code-box" id="ea-result-code" readonly>' + esc(encodeSave(false)) + '</textarea>' +
-    '<div style="height:8px"></div><button class="ea-btn" id="ea-result-copy">📋 コードをコピー</button>' +
-    '<div style="height:12px"></div>' +
+    '節目達成 <b>' + Object.keys(G.milestones).length + '件</b><br>' +
+    'シード <b>' + esc(G.seedStr) + '</b></div>' + '</div>' +
+    '<div style="height:14px"></div>' +
     '<button class="ea-btn primary" id="ea-finish">おしまい</button>' +
     '<div style="height:10px"></div>' +
     '<button class="ea-btn" id="ea-again">もう一度潜る</button></div>';
@@ -1775,12 +1550,6 @@ function endRun(died, retired) {
     G.scoreSent = true;
     try { window.parent.postMessage({ type: 'gameOver', score: sc }, '*'); } catch (e) {}
   }
-  s.querySelector('#ea-result-copy').addEventListener('click', function () {
-    copyText(encodeSave(false), function (ok) {
-      toast(ok ? '📋 コピーしました。安全な場所に保管してください' : 'コピーできませんでした。コードを長押しで選択してください', 3400);
-      sfx(ok ? 'relic' : 'click');
-    });
-  });
   s.querySelector('#ea-finish').addEventListener('click', function () {
     sendScoreOnce(); sfx('click'); renderTitle();
   });
@@ -1800,7 +1569,7 @@ function updateHUD() {
   var remain = G.enemies.filter(function (e) { return !e.dead; }).length;
   hud.hudStats.innerHTML =
     '地下<b>' + G.floor + '</b>階　' + G.biome.icon + ' ' + esc(G.biome.name) +
-    '　Lv.' + G.level + '<br>🖋️ ' + fmt(G.ink) + '　📄 ' + fmt(G.pagesRun) +
+    '　Lv.' + G.level + '<br>🖋️ ' + fmt(G.ink) +
     '　⚔️ ' + fmt(G.kills) + (G.boss ? '　⚠️ 守護者' : '　残り ' + remain + '体');
   var cdRatio = p.stats.skillCd > 0 ? clamp(p.skillCd / p.stats.skillCd, 0, 1) : 0;
   hud.skillCd.style.height = (cdRatio * 100) + '%';
@@ -2235,5 +2004,5 @@ window.startGame = function () {
 /* テスト用フック（画面には出ない） */
 window.__EA_TEST = { G: G, startRun: startRun, genFloor: genFloor, score: score,
                      damageEnemy: damageEnemy, hurtPlayer: hurtPlayer, useSkill: useSkill,
-                     useUltimate: useUltimate, endRun: endRun, update: update, render: render, gainXp: gainXp, addRelic: addRelic, encodeSave: encodeSave, decodeSave: decodeSave, applySaveCode: applySaveCode, meta: function () { return meta; } };
+                     useUltimate: useUltimate, endRun: endRun, update: update, render: render, gainXp: gainXp, addRelic: addRelic, };
 })();
