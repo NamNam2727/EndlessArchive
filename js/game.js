@@ -1672,11 +1672,11 @@ function render() {
     var x = tx * TILE - camX, y = ty * TILE - camY;
     var v = G.map.grid[ty][tx];
     if (v === 0) {
-      ctx.fillStyle = (tx + ty) % 2 === 0 ? biome.floor : shade(biome.floor, -14);
-      ctx.globalAlpha = 0.88;
+      ctx.fillStyle = (tx + ty) % 2 === 0 ? shade(biome.floor, 38) : shade(biome.floor, 20);
+      ctx.globalAlpha = 0.95;
       ctx.fillRect(x, y, TILE, TILE);
       ctx.globalAlpha = 1;
-      ctx.strokeStyle = 'rgba(255,240,200,0.07)';
+      ctx.strokeStyle = 'rgba(255,240,200,0.13)';
       ctx.strokeRect(x + 0.5, y + 0.5, TILE - 1, TILE - 1);
       var h1 = tileHash(tx, ty);
       if (h1 > 0.86) { // scattered page
@@ -1692,8 +1692,8 @@ function render() {
         ctx.globalAlpha = 1; ctx.lineWidth = 1;
       }
     } else {
-      // bookshelf wall
-      ctx.fillStyle = biome.wall;
+      // bookshelf wall (床より暗く落として、境界をはっきりさせる)
+      ctx.fillStyle = shade(biome.wall, -22);
       ctx.fillRect(x, y, TILE, TILE);
       var below = ty + 1 < G.map.h && G.map.grid[ty + 1][tx] === 0;
       if (below || v === 2) {
@@ -1710,11 +1710,17 @@ function render() {
           bx += bw;
         }
         ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(x, y + TILE - 4, TILE, 4);
-        ctx.fillStyle = 'rgba(255,240,200,0.16)'; ctx.fillRect(x, y, TILE, 2.5);
+        ctx.fillStyle = 'rgba(255,240,200,0.30)'; ctx.fillRect(x, y, TILE, 3);
       } else {
-        ctx.fillStyle = 'rgba(0,0,0,0.42)'; ctx.fillRect(x, y, TILE, TILE);
+        ctx.fillStyle = 'rgba(0,0,0,0.60)'; ctx.fillRect(x, y, TILE, TILE);
         ctx.strokeStyle = 'rgba(255,240,200,0.05)'; ctx.strokeRect(x + 0.5, y + 0.5, TILE - 1, TILE - 1);
       }
+      // 床に接する壁の縁を光らせて、移動できる範囲を一目で分かるように
+      ctx.fillStyle = hexA(biome.glow, 0.55);
+      if (ty + 1 < G.map.h && G.map.grid[ty + 1][tx] === 0) ctx.fillRect(x, y + TILE - 2.5, TILE, 2.5);
+      if (ty > 0 && G.map.grid[ty - 1][tx] === 0) ctx.fillRect(x, y, TILE, 2.5);
+      if (tx > 0 && G.map.grid[ty][tx - 1] === 0) ctx.fillRect(x, y, 2.5, TILE);
+      if (tx + 1 < G.map.w && G.map.grid[ty][tx + 1] === 0) ctx.fillRect(x + TILE - 2.5, y, 2.5, TILE);
     }
   }
   function toScreen(wx, wy) { return [wx - camX, wy - camY]; }
