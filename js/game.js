@@ -26,7 +26,10 @@ function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { '
 function el(tag, cls, html) { var e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; }
 
 /* 保存は前提にしない設計。localStorageは、同じ起動中にページが
-   再読み込みされた時の途中再開（うっかり対策）にだけ使う。 */
+   再読み込みされた時の途中再開（うっかり対策）にだけ使う。
+   保存するのは階層に入った時点の状態だけ。再開時に同じ階層が
+   再生成されるため、途中で稼いだ分まで保存すると同じ階層の
+   報酬を繰り返し稼げてしまう。 */
 var RUN_KEY = 'ea_run_v1';
 var lastClassId = null;
 function loadRunSave() { try { return JSON.parse(localStorage.getItem(RUN_KEY) || 'null'); } catch (e) { return null; } }
@@ -37,6 +40,7 @@ function currentRunSnapshot() {
   return { seedStr: G.seedStr, floor: G.floor, classId: p.cls.id, hp: p.hp,
     kills: G.kills, bossesKilled: G.bossesKilled, ink: G.ink,
     relics: G.relics, level: G.level, xp: G.xp, xpNext: G.xpNext, runTime: G.runTime,
+    milestones: G.milestones,
     blessingId: G.blessing ? G.blessing.id : null };
 }
 /* ---------- images ---------- */
@@ -376,7 +380,8 @@ function continueRun(run) {
   G.floor = run.floor; G.kills = run.kills || 0; G.bossesKilled = run.bossesKilled || 0;
   G.ink = run.ink || 0; G.relics = run.relics || {};
   G.level = run.level || 1; G.xp = run.xp || 0; G.xpNext = run.xpNext || 12;
-  G.levelQueue = 0; G.buffAtk = 1; G.scoreSent = false; G.milestones = {};
+  G.levelQueue = 0; G.buffAtk = 1; G.scoreSent = false;
+  G.milestones = (run.milestones && typeof run.milestones === 'object') ? run.milestones : {};
   G.runTime = run.runTime || 0;
   G.blessing = blessingById(run.blessingId);
   G.player = newPlayer(classById(run.classId));
@@ -2041,9 +2046,9 @@ function bindInput() {
   hud.btnPause.addEventListener('click', function () { AU.init(); sfx('click'); renderPause(); });
   hud.btnBag.addEventListener('click', function () { AU.init(); sfx('click'); renderBag(); });
   document.addEventListener('visibilitychange', function () {
-    if (document.hidden && G.state === 'playing') { saveRun(); renderPause(); }
+    // ここでは保存しない。再開用データは階層に入った時点のものだけを残す。
+    if (document.hidden && G.state === 'playing') renderPause();
   });
-  window.addEventListener('pagehide', function () { if (G.state === 'playing') saveRun(); });
 }
 
 /* ---------- main loop ---------- */
