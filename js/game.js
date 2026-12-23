@@ -1597,6 +1597,8 @@ function endRun(died, retired) {
     G.scoreSent = true;
     try { window.parent.postMessage({ type: 'gameOver', score: sc }, '*'); } catch (e) {}
   }
+  // リザルト表示の時点でスコアを送信する（ボタンを押さなくても記録される）
+  sendScoreOnce();
   s.querySelector('#ea-finish').addEventListener('click', function () {
     sendScoreOnce(); sfx('click'); renderTitle();
   });
