@@ -688,34 +688,34 @@ function damageEnemy(e, amount, opts) {
 function checkKill(e) {
   if (e.dead || e.hp > 0) return;
   e.dead = true;
-  G.kills++;
+  if (!e.summoned) G.kills++; // 召喚された魔物は討伐数・報酬の対象外（無限稼ぎ防止）
   var p = G.player;
   burst(e.x, e.y, e.boss ? 130 : e.elite ? 46 : 18, e.def.accent, e.boss ? 330 : 210, 0.85, 4.2);
   burst(e.x, e.y, e.boss ? 60 : 10, '#fff3d0', 150, 0.7, 3);
   sfx(e.boss ? 'explode' : 'kill', { vol: e.boss ? 1 : 0.5 });
-  if (p.cls.weapon === 'slash') healPlayer(1, true); // アリス passive
-  p.ult = clamp(p.ult + (e.boss ? 60 : e.elite ? 16 : 2.4), 0, 100);
-  // drops
-  var gems = e.boss ? 14 : e.elite ? 7 : 1;
+  if (!e.summoned && p.cls.weapon === 'slash') healPlayer(1, true); // アリス passive
+  if (!e.summoned) p.ult = clamp(p.ult + (e.boss ? 60 : e.elite ? 16 : 2.4), 0, 100);
+  // drops（召喚された魔物からは出ない）
+  var gems = e.summoned ? 0 : e.boss ? 14 : e.elite ? 7 : 1;
   for (var i = 0; i < gems; i++) {
     G.pickups.push({ kind: 'gem', x: e.x + (Math.random() - 0.5) * 46, y: e.y + (Math.random() - 0.5) * 46,
                      vx: 0, vy: 0, value: e.xp / gems, t: Math.random() * 6 });
   }
-  if (Math.random() < 0.55 || e.elite || e.boss) {
+  if (!e.summoned && (Math.random() < 0.55 || e.elite || e.boss)) {
     G.pickups.push({ kind: 'ink', x: e.x, y: e.y, vx: 0, vy: 0,
                      value: Math.max(1, Math.round(e.ink * p.stats.inkGain * (0.7 + Math.random() * 0.7))), t: 0 });
   }
-  if (e.elite || e.boss || Math.random() < 0.012) {
+  if (!e.summoned && (e.elite || e.boss || Math.random() < 0.012)) {
     G.pickups.push({ kind: 'page', x: e.x + 14, y: e.y, vx: 0, vy: 0, value: e.boss ? 8 : 2, t: 0 });
   }
-  if (Math.random() < 0.035) {
+  if (!e.summoned && Math.random() < 0.035) {
     G.pickups.push({ kind: 'heart', x: e.x - 14, y: e.y, vx: 0, vy: 0, value: Math.round(p.stats.maxHp * 0.16), t: 0 });
   }
   if (e.def.behavior === 'splitter' && !e.boss && e.r > 15) {
     for (var s = 0; s < 3; s++) {
       var child = makeEnemy(e.def, e.x + (Math.random() - 0.5) * 50, e.y + (Math.random() - 0.5) * 50,
                             enemyScale(G.floor), false, Math.random);
-      child.r = e.r * 0.62; child.hp = child.maxHp = e.maxHp * 0.28; child.xp *= 0.3;
+      child.summoned = !!e.summoned; child.r = e.r * 0.62; child.hp = child.maxHp = e.maxHp * 0.28; child.xp *= 0.3;
       G.enemies.push(child);
     }
   }
@@ -1094,6 +1094,7 @@ function updateEnemies(dt) {
             var minion = makeEnemy(D.enemies[Math.floor(Math.random() * 14)],
               e.x + (Math.random() - 0.5) * 90, e.y + (Math.random() - 0.5) * 90,
               enemyScale(G.floor), false, Math.random);
+            minion.summoned = true;
             G.enemies.push(minion);
             burst(minion.x, minion.y, 14, e.def.accent, 150, 0.5, 3.4);
           }
@@ -1227,6 +1228,7 @@ function updateBoss(e, dt, d, ang) {
         var m = makeEnemy(D.enemies[Math.floor(Math.random() * 22)],
           e.x + (Math.random() - 0.5) * 220, e.y + (Math.random() - 0.5) * 220,
           enemyScale(G.floor), false, Math.random);
+        m.summoned = true;
         G.enemies.push(m); burst(m.x, m.y, 16, e.def.accent, 170, 0.55, 3.6);
       }
       sfx('event');
@@ -1245,6 +1247,7 @@ function updateBoss(e, dt, d, ang) {
         a = Math.random() * Math.PI * 2;
         var c = makeEnemy(D.enemies[Math.floor(Math.random() * 18)],
           e.x + Math.cos(a) * 150, e.y + Math.sin(a) * 150, enemyScale(G.floor), true, Math.random);
+        c.summoned = true;
         c.hp = c.maxHp = e.maxHp * 0.035; c.r = e.r * 0.55;
         G.enemies.push(c); burst(c.x, c.y, 26, e.def.accent, 220, 0.7, 4);
       }
