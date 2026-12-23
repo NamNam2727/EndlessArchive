@@ -1371,9 +1371,15 @@ function updateProps(dt) {
 function openShop(prop) {
   G.state = 'shop'; sfx('shop');
   var s = screens.shop;
-  var stock = rollRelicChoices(3).map(function (r) {
-    return { relic: r, price: Math.round((34 + r.rarity * 30) * (1 + G.floor * 0.11)) };
-  });
+  // 品揃えは商人ごとに固定。離れて再接触しても変わらない（リセマラ防止）。
+  // 買えるのは並んでいる3点と回復2回まで。
+  if (!prop.stock) {
+    prop.stock = rollRelicChoices(3).map(function (r) {
+      return { relic: r, price: Math.round((34 + r.rarity * 30) * (1 + G.floor * 0.11)) };
+    });
+    prop.healLeft = 2;
+  }
+  var stock = prop.stock;
   function render() {
     var items = stock.map(function (item, i) {
       if (!item) return '<div class="ea-card" style="opacity:.35"><div class="ea-card-icon">✔️</div><div class="ea-card-name">売約済み</div></div>';
@@ -1388,13 +1394,15 @@ function openShop(prop) {
     s.innerHTML = '<div class="ea-panel"><h2>🦉 梟の商人</h2>' +
       '<p class="ea-lead">「深く潜るほど、良い品が入るのさ」<br>所持インク 🖋️ <b style="color:#ffe9b0">' + fmt(G.ink) + '</b></p>' +
       '<div class="ea-cards">' + items + '</div><div style="height:12px"></div>' +
-      '<div class="ea-row"><button class="ea-btn small" id="ea-heal">❤️ 回復 🖋️' + Math.round(30 + G.floor * 5) + '</button>' +
+      '<div class="ea-row"><button class="ea-btn small" id="ea-heal" ' + (prop.healLeft > 0 ? '' : 'disabled') + '>❤️ 回復 🖋️' + Math.round(30 + G.floor * 5) + '（残り' + prop.healLeft + '回）</button>' +
       '<button class="ea-btn small" id="ea-leave">立ち去る</button></div></div>';
     showScreen('shop');
     s.querySelector('#ea-leave').addEventListener('click', function () { sfx('click'); resumePlay(); });
     s.querySelector('#ea-heal').addEventListener('click', function () {
       var price = Math.round(30 + G.floor * 5);
+      if (prop.healLeft <= 0) { toast('回復薬は売り切れだ', 1600); return; }
       if (G.ink < price) { toast('インクが足りない', 1600); return; }
+      prop.healLeft--;
       G.ink -= price; healPlayer(G.player.stats.maxHp * 0.4); render();
     });
     s.querySelectorAll('[data-buy]').forEach(function (card) {
@@ -2043,5 +2051,5 @@ window.startGame = function () {
 /* テスト用フック（画面には出ない） */
 window.__EA_TEST = { G: G, startRun: startRun, genFloor: genFloor, score: score,
                      damageEnemy: damageEnemy, hurtPlayer: hurtPlayer, useSkill: useSkill,
-                     useUltimate: useUltimate, endRun: endRun, update: update, render: render, gainXp: gainXp, addRelic: addRelic, collide: collide, tileAt: tileAt, dash: doDash, };
+                     useUltimate: useUltimate, endRun: endRun, update: update, render: render, gainXp: gainXp, addRelic: addRelic, collide: collide, tileAt: tileAt, dash: doDash, openShop: openShop, };
 })();
